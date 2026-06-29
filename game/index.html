@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>PenguCrush</title>
+
+  <!-- NOTE: an explicit Content-Security-Policy meta was tried as audit
+       fix #7 but it broke the Three.js / Draco / off-screen-WebGL render
+       path (tiles + HUD panels appeared monochrome grey). XSS defense is
+       still in place via the leaderboard textContent refactor (#4) and
+       the strict wallet-format regex in shortAddr(). CSP can be re-added
+       later from a hardened Vercel header config that's smoke-tested
+       against the WebGL pipeline first. -->
+  <script>
+    // Polyfill Node's `global` for npm packages (e.g. buffer via Privy) that
+    // expect it in the browser. Must run before any module script.
+    window.global ||= window;
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Google tag (gtag.js) — GA4 measurement. Custom events are dispatched
+       from src/analytics.js; this block handles the base loader + pageview. -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-R5T4Y4B629"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){ dataLayer.push(arguments); }
+    window.gtag = gtag;
+    gtag('js', new Date());
+    gtag('config', 'G-R5T4Y4B629', { send_page_view: true });
+  </script>
+
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <!-- ═══ LOADING SCREEN ═══ -->
+  <div id="loadingScreen" class="loading-screen" aria-busy="true" aria-label="Loading game">
+    <div class="loading-screen__content" id="loadingScreenContent">
+      <picture>
+        <source srcset="/assets/loading/splash-poster.webp" type="image/webp" />
+        <img
+          id="loadingPoster"
+          class="loading-screen__poster"
+          src="/assets/loading/splash-poster.jpg"
+          alt=""
+          width="1920"
+          height="1080"
+          decoding="async"
+          fetchpriority="high"
+        />
+      </picture>
+      <video
+        id="loadingVideo"
+        class="loading-screen__video"
+        muted
+        playsinline
+        preload="auto"
+        aria-hidden="true"
+      >
+        <source src="/assets/loading/loading_mobile.mp4" type="video/mp4" />
+      </video>
+      <div class="loading-screen__progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="loadingProgress">
+        <div class="loading-screen__progress-fill" id="loadingBarFill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ HOME SCREEN ═══ -->
+  <div id="homeScreen" class="screen screen--hidden">
+    <div class="home-stage">
+      <img
+        class="home-bg"
+        src="/assets/ui/home-bg_mobile.jpg"
+        alt=""
+        width="1920"
+        height="1080"
+        draggable="false"
+        decoding="async"
+        fetchpriority="high"
+      />
+      <div class="home-play-wrap">
+        <div class="home-play-sun" aria-hidden="true">
+          <span class="home-play-sun__rays"></span>
+          <span class="home-play-sun__core"></span>
+        </div>
+        <button class="home-play-btn" id="homePlayBtn" type="button" aria-label="Connect wallet and play">
+          <img
+            class="home-play-btn__img"
+            src="/assets/ui/home-play-button.png"
+            alt=""
+            width="512"
+            height="512"
+            draggable="false"
+            decoding="async"
+          />
+        </button>
+        <svg
+          class="home-connect-arc"
+          id="homeConnectArc"
+          viewBox="0 198 240 178"
+          width="100%"
+          height="100%"
+          overflow="visible"
+          preserveAspectRatio="xMidYMax meet"
+          xmlns="http://www.w3.org/2000/svg"
+          xmlns:xlink="http://www.w3.org/1999/xlink"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <defs>
+            <path
+              id="homeConnectArcPath"
+              d="M 4 228 Q 120 372 236 228"
+              fill="none"
+            />
+          </defs>
+          <text class="home-connect-arc__text" dy="0.72em">
+            <textPath xlink:href="#homeConnectArcPath" href="#homeConnectArcPath" startOffset="50%" text-anchor="middle">
+              CONNECT WALLET
+            </textPath>
+          </text>
+        </svg>
+      </div>
+      <p class="home-gate-hint" id="homeGateHint" hidden>Connect your wallet to continue</p>
+    </div>
+  </div>
+
+
+  <!-- ═══ MAP SCREEN ═══ -->
+  <div id="mapScreen" class="screen screen--hidden">
+    <!-- Crush Pass banner -->
+    <button type="button" class="crush-pass" id="crushPassBtn" aria-label="Weekly Crush Pass">
+      <img src="/assets/ui/crush-pass.png" class="crush-pass__img" draggable="false" alt="" />
+    </button>
+
+    <!-- Crush Pass full overlay (split ticket + reward) -->
+    <div class="crush-pass-overlay" id="crushPassOverlay" aria-hidden="true">
+      <div class="crush-pass-overlay__backdrop"></div>
+      <div class="crush-pass-popup" id="crushPassPopup" role="dialog" aria-modal="true" aria-labelledby="crushPassTitle">
+        <h2 class="visually-hidden" id="crushPassTitle">Weekly Crush Pass</h2>
+        <div class="crush-pass-hint" id="crushPassHint" aria-hidden="true">
+          <div class="crush-pass-hint__cluster">
+            <span class="crush-pass-hint__price">$4.99</span>
+            <img src="/assets/ui/arrow.png" class="crush-pass-hint__arrow" alt="" draggable="false" />
+          </div>
+        </div>
+        <div class="crush-pass-ticket" id="crushPassTicket" role="button" tabindex="0" aria-label="Weekly Crush Pass ticket">
+          <img class="crush-pass-ticket__left" src="/assets/ui/crush-pass-left.png" alt="" draggable="false" />
+          <img class="crush-pass-ticket__right" src="/assets/ui/crush-pass-right.png" alt="" draggable="false" />
+        </div>
+        <div class="crush-pass-manage" id="crushPassManageRow" hidden>
+          <button type="button" class="crush-pass-manage__btn crush-pass-manage__btn--renew" id="crushPassRenewBtn">Extend +1 week</button>
+        </div>
+        <p class="crush-pass-popup__timer" id="crushPassTimer" aria-live="polite"></p>
+        <div class="crush-pass-burst" id="crushPassBurst" aria-hidden="true">
+          <div class="crush-pass-burst__rays" aria-hidden="true"></div>
+          <div class="crush-pass-burst__pile" id="crushPassFlyTarget">
+            <div class="crush-pass-burst__boosters" id="crushPassBoostersRow"></div>
+          </div>
+          <span class="crush-pass-burst__label" id="crushPassRewardLabel"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="crush-pass-purchase-overlay" id="crushPassPurchaseOverlay" aria-hidden="true">
+      <div class="crush-pass-purchase-overlay__backdrop"></div>
+      <div class="crush-pass-purchase-modal" role="dialog" aria-modal="true" aria-labelledby="crushPassPurchaseTitle">
+        <img src="/assets/ui/crush-pass.png"
+             class="crush-pass-purchase-card"
+             id="crushPassPurchaseCard"
+             draggable="false"
+             alt="Weekly Crush Pass card — tap to wiggle" />
+        <h2 class="crush-pass-purchase-title" id="crushPassPurchaseTitle">Weekly Crush Pass</h2>
+        <p class="crush-pass-purchase-note" id="crushPassPurchaseNote" hidden></p>
+        <ul class="crush-pass-purchase-perks" id="crushPassPurchasePerks">
+          <li>3× each booster</li>
+          <li>+2 bonus ice hearts (5 lives this week)</li>
+          <li>2× score multiplier all week</li>
+          <li>2× daily wheel rewards all week</li>
+          <li>Lucky shard bonus (15% chance)</li>
+        </ul>
+        <p class="crush-pass-purchase-price" id="crushPassPurchasePrice">$4.99 / week</p>
+        <button type="button" id="crushPassBuyBtn" class="crush-pass-purchase-btn crush-pass-purchase-btn--buy">Buy Pass</button>
+        <button type="button" id="crushPassCancelPurchaseBtn" class="crush-pass-purchase-btn crush-pass-purchase-btn--cancel">Not now</button>
+      </div>
+    </div>
+
+    <div class="lives-hud" id="livesHud" aria-label="Lives">
+      <img class="lives-hud__bg" src="/assets/ui/lives/lives-container.png" draggable="false" alt="" />
+      <div class="lives-hud__inner">
+        <div class="lives-hud__badge">
+          <span class="lives-hud__badge-count" id="livesCount">3</span>
+        </div>
+        <div class="lives-hud__mid">
+          <div class="lives-hud__hearts" id="livesHearts"></div>
+          <div class="lives-hud__regen" id="livesRegen" aria-live="polite">Full!</div>
+        </div>
+        <button type="button" class="lives-hud__plus" id="livesBuyBtn" aria-label="Get more lives">
+          <img src="/assets/ui/lives/plus-button.png" draggable="false" alt="" />
+        </button>
+      </div>
+    </div>
+
+    <!-- AGW wallet button -->
+    <button class="agw-btn" id="agwBtn">Connect Wallet</button>
+
+    <!-- Wallet / disconnect dialog -->
+    <div class="confirm-overlay" id="disconnectConfirm" aria-hidden="true">
+      <div class="confirm-card confirm-card--wallet" role="dialog" aria-modal="true" aria-labelledby="disconnectTitle">
+        <h3 class="confirm-title" id="disconnectTitle">Wallet</h3>
+        <div class="wallet-dialog">
+          <div class="wallet-dialog__row">
+            <span class="wallet-dialog__label">Address</span>
+            <div class="wallet-dialog__addr-row">
+              <code class="wallet-dialog__addr" id="walletDialogAddress"></code>
+              <button type="button" class="wallet-dialog__copy" id="walletDialogCopy">Copy</button>
+            </div>
+          </div>
+          <div class="wallet-dialog__row">
+            <span class="wallet-dialog__label">Balance</span>
+            <span class="wallet-dialog__balance" id="walletDialogBalance">—</span>
+          </div>
+          <p class="wallet-dialog__hint">Copy your address to send ETH on Abstract and fund gas for purchases.</p>
+        </div>
+        <p class="confirm-msg">Disconnect to switch wallets or sign out. You'll need to reconnect and sign in again.</p>
+        <div class="confirm-actions">
+          <button type="button" class="confirm-btn confirm-btn--cancel" id="disconnectCancel">Close</button>
+          <button type="button" class="confirm-btn confirm-btn--ok" id="disconnectOk">Disconnect</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="map-stage" id="mapStage">
+      <div class="map-scene">
+        <img src="/assets/map/map-bg_mobile.png" class="map-img" draggable="false" />
+        <div class="map-nodes" id="mapNodes"></div>
+        <div class="map-wheel-cluster">
+          <button type="button" class="inventory-map-btn" id="inventoryMapOpen" aria-label="Open inventory">
+            <img src="/assets/ui/Inventory-icon.png" alt="" class="inventory-map-btn__img" draggable="false" />
+          </button>
+          <button type="button" class="daily-wheel-btn" id="dailyWheelOpen" aria-label="Open daily spin">
+            <img src="/assets/ui/daily-wheel.png" alt="" class="daily-wheel-btn__img" draggable="false" />
+            <span class="daily-wheel-alert-dot" id="dailyWheelAlertDot" aria-hidden="true" hidden></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="inventory-overlay" id="inventoryOverlay" aria-hidden="true">
+      <div class="inventory-overlay__backdrop"></div>
+      <div class="inventory-popup" role="dialog" aria-modal="true" aria-labelledby="inventoryDialogTitle">
+        <h2 class="visually-hidden" id="inventoryDialogTitle">Inventory</h2>
+        <img src="/assets/ui/inventory-frame.png" class="inventory-popup__frame" draggable="false" alt="" />
+        <button type="button" class="inventory-popup__close" id="inventoryClose" aria-label="Close inventory"></button>
+        <div class="inventory-popup__inner">
+          <div class="inventory-popup__grid" id="inventoryGrid"></div>
+          <div class="inventory-popup__dots" id="inventoryDots" role="tablist" aria-label="Page"></div>
+        </div>
+        <!-- Page navigation arrows -->
+        <button type="button" class="inventory-nav-btn inventory-nav-btn--prev" id="inventoryPrev" aria-label="Previous page" hidden>
+          <img src="/assets/ui/mini_arrow.png" draggable="false" alt="" />
+        </button>
+        <button type="button" class="inventory-nav-btn inventory-nav-btn--next" id="inventoryNext" aria-label="Next page" hidden>
+          <img src="/assets/ui/mini_arrow.png" draggable="false" alt="" />
+        </button>
+      </div>
+    </div>
+
+    <div class="daily-wheel-overlay" id="dailyWheelOverlay" aria-hidden="true">
+      <div class="daily-wheel-overlay__backdrop"></div>
+      <button type="button" class="daily-wheel-overlay__close" id="dailyWheelClose" aria-label="Close daily spin">×</button>
+      <div class="daily-wheel-layout">
+        <aside class="daily-wheel-sidebar" id="dailyWheelPacks" aria-label="Buy spin packs">
+          <ul class="daily-wheel-pack-list">
+            <li>
+              <button type="button" class="daily-wheel-pack-btn" data-sku="wheel.spins10" aria-label="Buy 10 spins for $5.99, save 40%">
+                <span class="daily-wheel-pack-btn__icon" aria-hidden="true">
+                  <img src="/assets/ui/daily-wheel.png" class="daily-wheel-pack-btn__wheel" alt="" draggable="false" />
+                  <span class="daily-wheel-pack-btn__count">10</span>
+                </span>
+                <span class="daily-wheel-pack-btn__copy">
+                  <span class="daily-wheel-pack-btn__label">Spin 10 times</span>
+                  <span class="daily-wheel-pack-btn__discount">Save 40%</span>
+                </span>
+                <span class="daily-wheel-pack-btn__price">$5.99</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="daily-wheel-pack-btn" data-sku="wheel.spins20" aria-label="Buy 20 spins for $9.99, save 50%">
+                <span class="daily-wheel-pack-btn__icon" aria-hidden="true">
+                  <img src="/assets/ui/daily-wheel.png" class="daily-wheel-pack-btn__wheel" alt="" draggable="false" />
+                  <span class="daily-wheel-pack-btn__count">20</span>
+                </span>
+                <span class="daily-wheel-pack-btn__copy">
+                  <span class="daily-wheel-pack-btn__label">Spin 20 times</span>
+                  <span class="daily-wheel-pack-btn__discount">Save 50%</span>
+                </span>
+                <span class="daily-wheel-pack-btn__price">$9.99</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="daily-wheel-pack-btn" data-sku="wheel.spins50" aria-label="Buy 50 spins for $19.99, save 60%">
+                <span class="daily-wheel-pack-btn__icon" aria-hidden="true">
+                  <img src="/assets/ui/daily-wheel.png" class="daily-wheel-pack-btn__wheel" alt="" draggable="false" />
+                  <span class="daily-wheel-pack-btn__count">50</span>
+                </span>
+                <span class="daily-wheel-pack-btn__copy">
+                  <span class="daily-wheel-pack-btn__label">Spin 50 times</span>
+                  <span class="daily-wheel-pack-btn__discount">Save 60%</span>
+                </span>
+                <span class="daily-wheel-pack-btn__price">$19.99</span>
+              </button>
+            </li>
+            <li class="daily-wheel-pack-list__item--best">
+              <button type="button" class="daily-wheel-pack-btn daily-wheel-pack-btn--best" data-sku="wheel.spins100" aria-label="Buy 100 spins for $34.99, save 65%, best value">
+                <span class="daily-wheel-pack-btn__ribbon">Best Value!</span>
+                <span class="daily-wheel-pack-btn__icon" aria-hidden="true">
+                  <img src="/assets/ui/daily-wheel.png" class="daily-wheel-pack-btn__wheel" alt="" draggable="false" />
+                  <span class="daily-wheel-pack-btn__count">100</span>
+                </span>
+                <span class="daily-wheel-pack-btn__copy">
+                  <span class="daily-wheel-pack-btn__label">Spin 100 times</span>
+                  <span class="daily-wheel-pack-btn__discount">Save 65%</span>
+                </span>
+                <span class="daily-wheel-pack-btn__price">$34.99</span>
+              </button>
+            </li>
+          </ul>
+        </aside>
+        <div class="daily-wheel-main">
+          <div class="daily-wheel-full__stage">
+            <div class="daily-wheel-full__pointer" aria-hidden="true"></div>
+            <div class="daily-wheel-full__spin" id="dailyWheelSpin">
+              <img src="/assets/ui/daily-wheel.png" class="daily-wheel-full__img" alt="" draggable="false" />
+              <div class="daily-wheel-pies" aria-hidden="true">
+                <!-- Mask = pie wedge (clip only); label is sibling so text isn’t clipped by clip-path -->
+                <div class="daily-wheel-slice" data-slice="0" style="--i: 0">
+                  <div class="daily-wheel-slice__mask" aria-hidden="true"></div>
+                  <div class="daily-wheel-slice__label"></div>
+                </div>
+                <div class="daily-wheel-slice" data-slice="1" style="--i: 1">
+                  <div class="daily-wheel-slice__mask" aria-hidden="true"></div>
+                  <div class="daily-wheel-slice__label"></div>
+                </div>
+                <div class="daily-wheel-slice" data-slice="2" style="--i: 2">
+                  <div class="daily-wheel-slice__mask" aria-hidden="true"></div>
+                  <div class="daily-wheel-slice__label"></div>
+                </div>
+                <div class="daily-wheel-slice" data-slice="3" style="--i: 3">
+                  <div class="daily-wheel-slice__mask" aria-hidden="true"></div>
+                  <div class="daily-wheel-slice__label"></div>
+                </div>
+                <div class="daily-wheel-slice" data-slice="4" style="--i: 4">
+                  <div class="daily-wheel-slice__mask" aria-hidden="true"></div>
+                  <div class="daily-wheel-slice__label"></div>
+                </div>
+                <div class="daily-wheel-slice" data-slice="5" style="--i: 5">
+                  <div class="daily-wheel-slice__mask" aria-hidden="true"></div>
+                  <div class="daily-wheel-slice__label"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="daily-wheel-spin-btn" id="dailyWheelSpinBtn">$0.99 spin</button>
+          <p class="daily-wheel-credits" id="dailyWheelCredits" hidden></p>
+          <p class="daily-wheel-result" id="dailyWheelResult" hidden></p>
+        </div>
+      </div>
+      <!-- Win celebration burst — shown over the wheel overlay after a real prize -->
+      <div class="wheel-win-burst" id="wheelWinBurst" aria-hidden="true">
+        <div class="wheel-win-burst__rays" aria-hidden="true"></div>
+        <div class="wheel-win-burst__confetti" id="wheelWinConfetti" aria-hidden="true"></div>
+        <span class="wheel-win-burst__label" id="wheelWinLabel"></span>
+      </div>
+    </div>
+
+    <div class="popup-overlay" id="popupOverlay">
+      <div class="popup-frame">
+        <img src="/assets/ui/popup-frame.png" class="popup-bg" draggable="false" />
+        <div class="popup-content">
+          <div class="pop-level">
+            <span class="pop-level-label">Level</span>
+            <span class="pop-level-num" id="popupLevelNum">1</span>
+          </div>
+          <div class="pop-stars" id="popupStars">
+            <img class="pop-star" data-index="0" src="/assets/ui/star-empty.png" />
+            <img class="pop-star" data-index="1" src="/assets/ui/star-empty.png" />
+            <img class="pop-star" data-index="2" src="/assets/ui/star-empty.png" />
+          </div>
+          <div class="pop-objectives">
+            <div class="pop-objectives__row pop-objectives__row--main">
+              <span class="pop-obj-score">Score <strong id="popupTarget">3,000</strong> points</span>
+              <span class="pop-obj-moves"><strong id="popupMoves">30</strong> Moves</span>
+            </div>
+            <div class="pop-objectives__row" id="popupObjectiveRow" hidden></div>
+          </div>
+          <div class="pop-best">Best Score: <span id="popupBest">—</span> 🏆</div>
+          <div class="pop-shards" id="popupShards" aria-label="Shards collected"></div>
+          <button class="pop-play" id="popupPlay">PLAY</button>
+          <button class="pop-back" id="popupBack">◀ Back to Map</button>
+          <button class="pop-close" id="popupClose">✕</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ GAME SCREEN ═══ -->
+  <div id="gameScreen" class="screen screen--hidden">
+
+    <!-- Level loading overlay — shown while init() loads GLBs, hidden when ready -->
+    <div class="game-loading" id="gameLoading" role="status" aria-label="Loading level" aria-live="polite">
+      <div class="game-loading__card">
+        <p class="game-loading__level-label">LEVEL</p>
+        <p class="game-loading__level-num" id="gameLoadingLevelNum">1</p>
+        <div class="game-loading__bar-track" aria-hidden="true">
+          <div class="game-loading__bar-fill" id="gameLoadingBar"></div>
+          <div class="game-loading__bar-shine" aria-hidden="true"></div>
+        </div>
+        <p class="game-loading__tip" id="gameLoadingTip">Loading…</p>
+      </div>
+    </div>
+
+    <button class="game-back-btn" id="gameBackBtn" aria-label="Leave level and return to map">
+      <span class="game-back-btn__arrow" aria-hidden="true">◀</span>
+      <span class="game-back-btn__label">Map</span>
+    </button>
+    <div id="app" class="app">
+      <img src="/assets/hud/logo.png" class="logo" alt="PenguCrush" />
+      <div class="hud">
+        <div class="hud-panel">
+          <canvas id="scoreCanvas" class="hud-canvas"></canvas>
+        </div>
+        <div class="hud-panel hud-panel--goal" id="goalHudPanel" hidden>
+          <span class="hud-panel__label" id="goalHudLabel">Fish</span>
+          <canvas id="goalCanvas" class="hud-canvas"></canvas>
+        </div>
+        <div class="hud-panel">
+          <canvas id="movesCanvas" class="hud-canvas"></canvas>
+        </div>
+      </div>
+      <span id="scoreVal" style="display:none">0</span>
+      <span id="targetScoreVal" style="display:none">0</span>
+      <span id="goalVal" style="display:none">0/10</span>
+      <span id="movesVal" style="display:none">30</span>
+      <div class="game-wrapper">
+        <canvas id="gameCanvas"></canvas>
+      </div>
+      <div id="goalFlyLayer" class="goal-fly-layer" aria-hidden="true"></div>
+      <div class="booster-bar" id="boosterBar"></div>
+      <div class="shard-hud" id="shardHud" aria-label="Shard collection"></div>
+    </div>
+    <div class="msg" id="msg"></div>
+
+    <!-- Leave-level confirm dialog -->
+    <div class="confirm-overlay" id="leaveConfirm" aria-hidden="true">
+      <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="leaveTitle">
+        <h3 class="confirm-title" id="leaveTitle">Leave this level?</h3>
+        <p class="confirm-msg">Your progress on this level will not be saved.</p>
+        <div class="confirm-actions">
+          <button type="button" class="confirm-btn confirm-btn--cancel" id="leaveCancel">Keep Playing</button>
+          <button type="button" class="confirm-btn confirm-btn--ok" id="leaveOk">Leave</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level Complete / Fail Popup -->
+    <div class="level-popup-overlay" id="levelPopup">
+      <canvas id="levelConfetti" class="level-confetti" aria-hidden="true"></canvas>
+      <div class="lives-hud lives-hud--end-popup" id="levelPopupLivesHud" aria-label="Lives">
+        <img class="lives-hud__bg" src="/assets/ui/lives/lives-container.png" draggable="false" alt="" />
+        <div class="lives-hud__inner">
+          <div class="lives-hud__badge">
+            <span class="lives-hud__badge-count" id="levelPopupLivesCount">0</span>
+          </div>
+          <div class="lives-hud__mid">
+            <div class="lives-hud__hearts" id="levelPopupLivesHearts"></div>
+            <div class="lives-hud__regen" id="levelPopupLivesRegen" aria-live="polite">Full!</div>
+          </div>
+          <button type="button" class="lives-hud__plus" id="levelPopupLivesBuyBtn" aria-label="Get more lives">
+            <img src="/assets/ui/lives/plus-button.png" draggable="false" alt="" />
+          </button>
+        </div>
+      </div>
+      <div class="level-popup-stack">
+        <div class="level-result-banner" id="levelResultBanner" aria-live="polite" hidden>
+          <span class="level-result-banner__text" id="levelResultBannerText">You Won!</span>
+        </div>
+        <div class="level-popup">
+        <img src="/assets/ui/level-popup-frame.png" class="level-popup-bg" draggable="false" />
+        <div class="level-popup-content">
+          <div class="level-popup-title" id="levelPopupTitle">
+            <span class="level-popup-title-label">LEVEL</span>
+            <span class="level-popup-title-num">1</span>
+          </div>
+          <div class="level-popup-stars" id="levelPopupStars"></div>
+          <div class="level-popup-score" id="levelPopupScore">0</div>
+          <div class="level-popup-objective" id="levelPopupObjective"></div>
+          <div class="level-popup-buttons">
+            <button class="level-popup-btn level-popup-btn--map" id="levelPopupMap">Map</button>
+            <button class="level-popup-btn level-popup-btn--replay" id="levelPopupReplay">Retry</button>
+            <button class="level-popup-btn level-popup-btn--next" id="levelPopupNext">Next</button>
+          </div>
+        </div>
+      </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ LEADERBOARD POPUP ═══ -->
+  <div class="lb-overlay" id="lbOverlay">
+    <div class="lb-popup">
+      <img src="/assets/ui/leaderboard-frame.png" class="lb-popup__frame" draggable="false" alt="" />
+      <div class="lb-popup__inner">
+        <button type="button" class="lb-popup__close" id="lbClose" aria-label="Close leaderboard">
+          <span class="lb-popup__close-glow" aria-hidden="true"></span>
+        </button>
+        <div class="lb-tabs" role="tablist" aria-label="Leaderboard period">
+          <button type="button" class="lb-tab active" data-tab="weekly" role="tab" aria-selected="true">Weekly</button>
+          <button type="button" class="lb-tab" data-tab="alltime" role="tab" aria-selected="false">All Time</button>
+        </div>
+        <div class="lb-content">
+          <div class="lb-col lb-col--left" id="lbColLeft"></div>
+          <div class="lb-col lb-col--right" id="lbColRight"></div>
+        </div>
+        <div class="lb-loading" id="lbLoading">Loading...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ SHOP POPUP ═══ -->
+  <div class="shop-overlay" id="shopOverlay">
+    <div class="shop-popup">
+      <img src="/assets/ui/shop-popup.png" class="shop-popup__img" draggable="false" alt="Ice Shop" />
+      <button type="button" class="shop-popup__close" id="shopClose" aria-label="Close shop">
+        <span class="shop-popup__close-glow" aria-hidden="true"></span>
+      </button>
+      <!-- Every booster and every price tag is absolutely positioned and
+           fully independent — move/resize each one separately via
+           __pengu.shopDev().  Default coords approximate a 3x2 layout. -->
+      <div class="shop-slots">
+        <div class="shop-slot" data-item="row" data-qty="4" style="top:34%;left:18%;width:17%;height:18%">
+          <img class="shop-slot__icon" src="/assets/boosters-2d/row-clear.png" draggable="false" alt="Row Clear" />
+          <span class="shop-slot__qty">x4</span>
+        </div>
+        <div class="shop-slot" data-item="col" data-qty="4" style="top:34%;left:41.5%;width:17%;height:18%">
+          <img class="shop-slot__icon" src="/assets/boosters-2d/col-clear.png" draggable="false" alt="Column Clear" />
+          <span class="shop-slot__qty">x4</span>
+        </div>
+        <div class="shop-slot" data-item="colorBomb" data-qty="4" style="top:34%;left:65%;width:17%;height:18%">
+          <img class="shop-slot__icon" src="/assets/boosters-2d/color-bomb.png" draggable="false" alt="Color Bomb" />
+          <span class="shop-slot__qty">x4</span>
+        </div>
+        <div class="shop-slot" data-item="hammer" data-qty="4" style="top:66%;left:18%;width:17%;height:18%">
+          <img class="shop-slot__icon" src="/assets/boosters-2d/hammer.png" draggable="false" alt="Hammer" />
+          <span class="shop-slot__qty">x4</span>
+        </div>
+        <div class="shop-slot" data-item="shuffle" data-qty="4" style="top:66%;left:41.5%;width:17%;height:18%">
+          <img class="shop-slot__icon" src="/assets/boosters-2d/shuffle.png" draggable="false" alt="Shuffle" />
+          <span class="shop-slot__qty">x4</span>
+        </div>
+        <div class="shop-slot" data-item="lives" data-qty="5" style="top:66%;left:65%;width:17%;height:18%">
+          <img class="shop-slot__icon" src="/assets/ui/lives/heart-full.png" draggable="false" alt="Full lives" />
+          <span class="shop-slot__qty shop-slot__qty--label">Full lives</span>
+        </div>
+      </div>
+
+      <div class="shop-tags">
+        <button type="button" class="shop-tag" data-item="row" style="top:54%;left:21%;width:12%;height:8%">
+          <span class="shop-tag__glow" aria-hidden="true"></span>
+          <span class="shop-tag__label">$2.98</span>
+        </button>
+        <button type="button" class="shop-tag" data-item="col" style="top:54%;left:43.5%;width:12%;height:8%">
+          <span class="shop-tag__glow" aria-hidden="true"></span>
+          <span class="shop-tag__label">$2.98</span>
+        </button>
+        <button type="button" class="shop-tag" data-item="colorBomb" style="top:54%;left:68%;width:12%;height:8%">
+          <span class="shop-tag__glow" aria-hidden="true"></span>
+          <span class="shop-tag__label">$2.98</span>
+        </button>
+        <button type="button" class="shop-tag" data-item="hammer" style="top:83%;left:21%;width:12%;height:8%">
+          <span class="shop-tag__glow" aria-hidden="true"></span>
+          <span class="shop-tag__label">$2.98</span>
+        </button>
+        <button type="button" class="shop-tag" data-item="shuffle" style="top:83%;left:43.5%;width:12%;height:8%">
+          <span class="shop-tag__glow" aria-hidden="true"></span>
+          <span class="shop-tag__label">$2.98</span>
+        </button>
+        <button type="button" class="shop-tag" data-item="lives" style="top:83%;left:68%;width:12%;height:8%">
+          <span class="shop-tag__glow" aria-hidden="true"></span>
+          <span class="shop-tag__label">$2.99</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ GLOBAL AUDIO CONTROL ═══ -->
+  <!-- Fixed top-right on all screens. On map screen pushed below wallet button via CSS.
+       Dropdown shows separate Music + Sounds toggles. Wired in entry.js. -->
+  <div class="audio-ctrl" id="audioCtrl">
+    <button type="button" class="audio-ctrl__btn" id="audioBtn"
+            aria-label="Audio settings" aria-haspopup="true" aria-expanded="false">
+      <span class="audio-ctrl__btn-icon" id="audioBtnIcon" aria-hidden="true">🔊</span>
+      <span class="audio-ctrl__caret" aria-hidden="true">▾</span>
+    </button>
+    <div class="audio-ctrl__panel" id="audioPanel" aria-hidden="true">
+      <div class="audio-ctrl__row">
+        <span class="audio-ctrl__row-icon" aria-hidden="true">🎵</span>
+        <span class="audio-ctrl__row-label">Music</span>
+        <button type="button" class="audio-ctrl__toggle" id="musicToggle"
+                aria-pressed="false" aria-label="Toggle music">
+          <span class="audio-ctrl__toggle-track" aria-hidden="true">
+            <span class="audio-ctrl__toggle-thumb"></span>
+          </span>
+        </button>
+      </div>
+      <div class="audio-ctrl__row">
+        <span class="audio-ctrl__row-icon" aria-hidden="true">🔊</span>
+        <span class="audio-ctrl__row-label">Sounds</span>
+        <button type="button" class="audio-ctrl__toggle" id="sfxToggle"
+                aria-pressed="false" aria-label="Toggle sound effects">
+          <span class="audio-ctrl__toggle-track" aria-hidden="true">
+            <span class="audio-ctrl__toggle-thumb"></span>
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ BOTTOM NAV BAR ═══ -->
+  <nav class="nav-bar" id="navBar">
+    <div class="nav-bar__inner">
+      <img src="/assets/ui/navbar.png" class="nav-bar__bg" draggable="false" alt="" />
+      <div class="nav-bar__buttons">
+        <button class="nav-btn" data-page="home"><span class="nav-btn__glow"></span></button>
+        <button class="nav-btn" data-page="map"><span class="nav-btn__glow"></span></button>
+        <button class="nav-btn" data-page="shop"><span class="nav-btn__glow"></span></button>
+        <button class="nav-btn" data-page="leaderboard"><span class="nav-btn__glow"></span></button>
+      </div>
+    </div>
+  </nav>
+
+  <script type="module" src="/src/entry.js"></script>
+</body>
+</html>

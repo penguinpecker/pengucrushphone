@@ -1,0 +1,211 @@
+/* ═══════════════════════════════════════════════════════════════
+ *  MOBILE PORTRAIT OVERRIDES
+ *
+ *  Loaded last (after style.css + map.css) so it can override the
+ *  landscape-tuned desktop layout for a vertical phone WebView without
+ *  editing the large base stylesheets. Everything here is portrait-first.
+ * ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* Safe-area insets exposed by the RN WebView (viewport-fit=cover). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* Each routed screen fills the viewport. */
+.screen {
+  width: 100vw;
+  height: 100dvh;
+}
+
+/* ── Safe-area: keep the bottom nav above the Android system nav bar ──
+ * (viewport-fit=cover exposes env(safe-area-inset-*) inside the WebView). */
+.nav-bar {
+  padding-bottom: calc(4px + env(safe-area-inset-bottom)) !important;
+}
+/* Lift the in-game booster + shard bars a touch more above the system nav. */
+body[data-screen="game"] .booster-bar {
+  bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+}
+body[data-screen="game"] .shard-hud {
+  bottom: calc(74px + env(safe-area-inset-bottom)) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+ *  MAP — portrait HUD layout
+ * ═══════════════════════════════════════════════════════════════ */
+
+/* Wallet button → top-right corner; volume control → directly below it. */
+body[data-screen="map"] .agw-btn { top: 12px; right: 12px; }
+body[data-screen="map"] .audio-ctrl { top: 56px; right: 12px; }
+
+/* Lives HUD → smaller, and back up to the top-left corner now that the Crush
+ * Pass no longer lives there. (Uses :not(...) to match the base mobile rule's
+ * specificity so these win.) */
+.lives-hud:not(.lives-hud--end-popup) {
+  top: max(8px, env(safe-area-inset-top));
+  left: max(6px, env(safe-area-inset-left));
+  width: min(196px, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+}
+
+/* Right cluster now stacks: Crush Pass (top) → inventory bag → daily wheel,
+ * with the bag + wheel ~20% smaller. */
+.map-wheel-cluster {
+  top: 50%;
+  left: 2%;
+  right: auto;
+  gap: clamp(6px, 2.6vw, 18px);
+}
+.crush-pass {
+  position: relative;
+  transform: none;
+  left: auto;
+  top: auto;
+  width: min(84px, 19vw);
+  margin: 0 auto;
+}
+.crush-pass:hover { transform: scale(1.05); }
+.crush-pass:active { transform: scale(0.97); }
+/* ~20% smaller than the base mobile sizes (bag 16vw, wheel 20vw). */
+.inventory-map-btn { width: min(13vw, 70px); height: min(13vw, 70px); }
+.daily-wheel-btn { width: min(16vw, 86px); height: min(16vw, 86px); }
+
+/* ═══════════════════════════════════════════════════════════════
+ *  HOME — portrait
+ * ═══════════════════════════════════════════════════════════════ */
+
+/* Bigger "CONNECT WALLET" text on the arc. */
+.home-connect-arc__text {
+  font-size: clamp(15px, 4.7vw, 23px);
+  letter-spacing: 0.16em;
+  stroke-width: 3.4px;
+}
+
+/* Re-enable the home animations even when the device reports reduced-motion —
+ * Android emulators/devices commonly do, which silently froze the home screen
+ * (the breathing play button + spinning/pulsing sun). This is a playful casual
+ * game, so the motion is intended. */
+.home-play-wrap { animation: home-play-breathe-wrap 2.3s ease-in-out infinite !important; }
+.home-play-sun__rays { animation: home-sun-spin 14s linear infinite !important; }
+.home-play-sun__core { animation: home-sun-pulse 2.4s ease-in-out infinite !important; }
+
+/* ═══════════════════════════════════════════════════════════════
+ *  MAP — level nodes
+ * ═══════════════════════════════════════════════════════════════ */
+
+/* Level nodes → larger / easier to tap. */
+.level-node { width: 6.2%; padding-top: 6.2%; }
+.level-node.current { width: 6.8%; padding-top: 6.8%; }
+.level-node.completed .node-inner { font-size: clamp(13px, 2.4vw, 22px); }
+.level-node.current .node-inner { font-size: clamp(14px, 2.6vw, 24px); }
+.level-node.locked .node-inner { font-size: clamp(12px, 2.2vw, 18px); }
+.node-star-img { width: clamp(11px, 2.2vw, 18px); }
+
+/* ═══════════════════════════════════════════════════════════════
+ *  DAILY WHEEL OVERLAY — mobile: wheel on top, spin packs BELOW it
+ * ═══════════════════════════════════════════════════════════════ */
+
+/* Stack the whole thing vertically and let it scroll if it's tall. */
+.daily-wheel-layout {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: clamp(46px, 8vh, 78px) 10px max(18px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+/* Wheel + spin button on top, sized to leave room for the pack list below. */
+.daily-wheel-main { order: 0; width: 100%; gap: 8px; }
+.daily-wheel-full__stage { width: min(66vw, 280px); }
+/* Pull the 6 slice labels inward (~33%) so they sit in the colored ring rather
+   than clipping at the rim — the base --wheel-r (min(30vmin, 146px)) rode the
+   very edge of the wheel at phone sizes. */
+.daily-wheel-pies { --wheel-r: min(19vw, 80px); }
+
+/* Spin-pack list → a full-width column directly under the wheel (was a
+ * left-edge side panel that overlapped the wheel on a phone). */
+.daily-wheel-sidebar {
+  position: static;
+  transform: none;
+  order: 1;
+  width: 100%;
+  max-width: 360px;
+  max-height: none;
+  margin: 0 auto;
+  padding: 0;
+  overflow: visible;
+}
+.daily-wheel-pack-list { padding: 0; gap: 8px; }
+
+/* ═══════════════════════════════════════════════════════════════
+ *  CRUSH PASS POPUP — fit the wide ticket banner to the phone width
+ *  (it was sized by height with width:auto, so the wide image spilled
+ *  far past the screen edges).
+ * ═══════════════════════════════════════════════════════════════ */
+.crush-pass-popup { width: min(720px, 96vw); }
+.crush-pass-ticket { width: 100%; max-height: none; }
+/* The two halves share the same natural height (1117px) but very different
+ * widths (left ticket 1620, right ice panel 428). They must be sized by the
+ * SAME height so they compose correctly; the height is capped in vw so their
+ * combined width (~1.83 × height) still fits the phone instead of overflowing
+ * or, when sized by width, making the narrow right panel tower over the left. */
+.crush-pass-ticket__left,
+.crush-pass-ticket__right {
+  height: min(46vw, 44vh);
+  width: auto;
+  max-width: none;
+  max-height: 44vh;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+ *  LEADERBOARD (ICE BOARD) — more compact rows so the content isn't
+ *  cramped/oversized inside the frame on a phone.
+ * ═══════════════════════════════════════════════════════════════ */
+.lb-row { padding: 2px 6px; gap: 4px; }
+.lb-col { gap: 3px; }
+.lb-rank { width: 16px; height: 16px; font-size: 8px; border-width: 1.5px; }
+.lb-penguin { width: 14px; height: 14px; font-size: 12px; }
+.lb-addr { font-size: 8.5px; }
+.lb-xp { font-size: 8.5px; }
+.lb-tab { font-size: 11px; min-height: 24px; }
+
+/* ═══════════════════════════════════════════════════════════════
+ *  GAME SCREEN — keep the board, HUD and bottom button bars visible
+ *  on small/short screens (the booster + shard bars are fixed to the
+ *  bottom; the centred board used to slide underneath them).
+ * ═══════════════════════════════════════════════════════════════ */
+body[data-screen="game"] #app {
+  justify-content: safe center;
+  box-sizing: border-box;
+  padding-top: max(6px, env(safe-area-inset-top));
+  /* Reserve the bottom zone occupied by the fixed shard + booster bars so the
+   * centred board + HUD always sit fully above them (extra whitespace on tall
+   * screens is fine; nothing gets clipped on short ones). */
+  padding-bottom: calc(122px + env(safe-area-inset-bottom));
+}
+
+/* Shrink the board to match game.js's reserved space (300px) so there is a
+ * gap between the board and the bottom button bars instead of an overlap. */
+#gameCanvas {
+  width: min(calc(100vw - 24px), calc(100dvh - 300px), 560px) !important;
+  height: min(calc(100vw - 24px), calc(100dvh - 300px), 560px) !important;
+  max-height: calc(100dvh - 300px) !important;
+  /* Let the board own touch gestures so drag-to-swap isn't hijacked as
+   * page scroll/zoom by the WebView (otherwise swipes fire pointercancel). */
+  touch-action: none;
+}
+.game-wrapper { touch-action: none; }
