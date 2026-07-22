@@ -1,0 +1,22 @@
+<svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+  <defs>
+    <!-- inner board bg = web app's 3D "ice pool" (bright cyan centre → deep blue) -->
+    <radialGradient id="pf" cx=".5" cy=".44" r=".74">
+      <stop offset="0" stop-color="#4f9bef"/>
+      <stop offset=".42" stop-color="#1f6ed2"/>
+      <stop offset=".8" stop-color="#0c4499"/>
+      <stop offset="1" stop-color="#062c6e"/>
+    </radialGradient>
+    <!-- slim border band = the back button's icy material -->
+    <linearGradient id="btn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d8f2fb"/>
+      <stop offset="1" stop-color="#9cd6ea"/>
+    </linearGradient>
+  </defs>
+  <!-- border band -->
+  <rect x="0" y="0" width="400" height="400" fill="url(#btn)"/>
+  <!-- inner ice pool, leaving a slim ~10px border -->
+  <rect x="10" y="10" width="380" height="380" rx="15" fill="url(#pf)"/>
+  <rect x="10.4" y="10.4" width="379.2" height="379.2" rx="15" fill="none" stroke="#083253" stroke-opacity=".5" stroke-width="2"/>
+  <rect x="10" y="10" width="380" height="120" rx="15" fill="#ffffff" opacity=".10"/>
+</svg>

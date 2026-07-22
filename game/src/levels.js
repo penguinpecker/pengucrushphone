@@ -54,7 +54,8 @@ const LEVELS = [
   {
     level: 1,
     era: 1,
-    grid: 7,
+    cols: 7,
+    rows: 10,
     moves: 35,
     targetScore: 9300,
     scoreScale: 1,
@@ -70,7 +71,8 @@ const LEVELS = [
   {
     level: 2,
     era: 1,
-    grid: 7,
+    cols: 7,
+    rows: 10,
     moves: 34,
     targetScore: 8200,
     scoreScale: 1,
@@ -86,7 +88,8 @@ const LEVELS = [
   {
     level: 3,
     era: 1,
-    grid: 7,
+    cols: 7,
+    rows: 10,
     moves: 33,
     targetScore: 9000,
     scoreScale: 1.1,
@@ -102,7 +105,8 @@ const LEVELS = [
   {
     level: 4,
     era: 1,
-    grid: 7,
+    cols: 7,
+    rows: 10,
     moves: 32,
     targetScore: 9900,
     scoreScale: 1.2,
@@ -118,7 +122,8 @@ const LEVELS = [
   {
     level: 5,
     era: 1,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 30,
     targetScore: 11100,
     scoreScale: 1,
@@ -139,7 +144,8 @@ const LEVELS = [
   {
     level: 6,
     era: 2,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 30,
     targetScore: 13400,
     scoreScale: 3,
@@ -155,7 +161,8 @@ const LEVELS = [
   {
     level: 7,
     era: 2,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 29,
     targetScore: 14400,
     scoreScale: 3.4,
@@ -171,7 +178,8 @@ const LEVELS = [
   {
     level: 8,
     era: 2,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 28,
     targetScore: 15400,
     scoreScale: 3.7,
@@ -187,7 +195,8 @@ const LEVELS = [
   {
     level: 9,
     era: 2,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 27,
     targetScore: 16600,
     scoreScale: 4.1,
@@ -203,7 +212,8 @@ const LEVELS = [
   {
     level: 10,
     era: 2,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 26,
     targetScore: 21400,
     scoreScale: 4.5,
@@ -224,7 +234,8 @@ const LEVELS = [
   {
     level: 11,
     era: 3,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 26,
     targetScore: 17300,
     scoreScale: 4.6,
@@ -240,7 +251,8 @@ const LEVELS = [
   {
     level: 12,
     era: 3,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 25,
     targetScore: 21400,
     scoreScale: 11,
@@ -256,7 +268,8 @@ const LEVELS = [
   {
     level: 13,
     era: 3,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 25,
     targetScore: 22700,
     scoreScale: 11.7,
@@ -272,7 +285,8 @@ const LEVELS = [
   {
     level: 14,
     era: 3,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 24,
     targetScore: 24400,
     scoreScale: 13.1,
@@ -288,7 +302,8 @@ const LEVELS = [
   {
     level: 15,
     era: 3,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 23,
     targetScore: 30900,
     scoreScale: 14.4,
@@ -309,7 +324,8 @@ const LEVELS = [
   {
     level: 16,
     era: 4,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 24,
     targetScore: 25200,
     scoreScale: 12.2,
@@ -325,7 +341,8 @@ const LEVELS = [
   {
     level: 17,
     era: 4,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 23,
     targetScore: 27000,
     scoreScale: 13.6,
@@ -341,7 +358,8 @@ const LEVELS = [
   {
     level: 18,
     era: 4,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 22,
     targetScore: 29700,
     scoreScale: 14.8,
@@ -357,7 +375,8 @@ const LEVELS = [
   {
     level: 19,
     era: 4,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 21,
     targetScore: 31300,
     scoreScale: 16.5,
@@ -373,7 +392,8 @@ const LEVELS = [
   {
     level: 20,
     era: 4,
-    grid: 8,
+    cols: 8,
+    rows: 11,
     moves: 20,
     targetScore: 38000,
     scoreScale: 18.4,
@@ -437,7 +457,7 @@ export function getObjectiveChip(cfg) {
       return {
         icon: OBJECTIVE_ICONS.tile,
         label: 'Tiles',
-        target: Math.ceil((cfg.grid || 8) ** 2 * obj.percent / 100),
+        target: Math.ceil(cfgCells(cfg) * obj.percent / 100),
       };
     case 'combo': {
       if (obj.blockerType != null && obj.blockerCount != null) {
@@ -551,10 +571,16 @@ export function countBlockersOnBoard(blockers, type) {
     .reduce((sum, b) => sum + (b.count || 0), 0);
 }
 
+/** Board dimensions for a level config (boards are COLS × ROWS, not square). */
+export const cfgCols = (cfg) => cfg?.cols ?? cfg?.grid ?? 8;
+export const cfgRows = (cfg) => cfg?.rows ?? cfg?.grid ?? 8;
+export const cfgCells = (cfg) => cfgCols(cfg) * cfgRows(cfg);
+
 /** Interior cells available for random blocker placement (matches game.js margin). */
-export function maxBlockerSlots(grid) {
-  const interior = Math.max(0, (grid || 8) - 2);
-  return interior * interior;
+export function maxBlockerSlots(cols, rows = cols) {
+  const iw = Math.max(0, (cols || 8) - 2);
+  const ih = Math.max(0, (rows || cols || 8) - 2);
+  return iw * ih;
 }
 
 /**
@@ -567,7 +593,9 @@ export function auditLevelConfig(cfg) {
   const prefix = `Level ${level}:`;
   const obj = cfg?.objective;
   const blockers = cfg.blockers || [];
-  const grid = cfg.grid || 8;
+  const cols = cfgCols(cfg);
+  const rows = cfgRows(cfg);
+  const cells = cols * rows;
 
   if (!Array.isArray(cfg.stars) || cfg.stars.length !== 3) {
     issues.push(`${prefix} stars must be [s1, s2, s3]`);
@@ -576,7 +604,7 @@ export function auditLevelConfig(cfg) {
   }
 
   const placed = blockers.reduce((s, b) => s + (b.count || 0), 0);
-  const slots = maxBlockerSlots(grid);
+  const slots = maxBlockerSlots(cols, rows);
   if (placed > slots) {
     issues.push(`${prefix} ${placed} blockers exceed ${slots} interior slots — some may not spawn`);
   }
@@ -618,9 +646,9 @@ export function auditLevelConfig(cfg) {
       break;
     }
     case 'clearPercent': {
-      const need = Math.ceil(grid * grid * obj.percent / 100);
+      const need = Math.ceil(cells * obj.percent / 100);
       const walls = countBlockersOnBoard(blockers, 'wall');
-      const maxClearable = grid * grid - walls;
+      const maxClearable = cells - walls;
       if (need > maxClearable) {
         issues.push(
           `${prefix} clear ${obj.percent}% (${need} tiles) exceeds ${maxClearable} clearable cells (${walls} walls)`

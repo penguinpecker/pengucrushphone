@@ -51,8 +51,22 @@ if (import.meta.env.DEV) {
   if (auditIssues.length) console.warn('[level-audit] Level', levelNum, 'issues:\n' + auditIssues.join('\n'));
 }
 
-const GRID = CONFIG.grid;
+// The board is no longer square: COLS × ROWS. `GRID` is kept as an alias for the
+// column count (every horizontal use reads naturally as GRID), and ROWS is used
+// wherever the value means "number of rows". Levels can set `cols`/`rows`
+// explicitly and fall back to the old square `grid`.
+const COLS = CONFIG.cols ?? CONFIG.grid;
+const ROWS = CONFIG.rows ?? CONFIG.grid;
+const GRID = COLS;
 const CELL = 1.2;
+
+// Orthographic frustum sized to the board, with a thin margin for the icy
+// border. The canvas is sized to this SAME aspect so cells stay square now that
+// the board is taller than it is wide.
+const FRUSTUM_MARGIN = 0.45;
+const FRUSTUM_W = COLS * CELL + FRUSTUM_MARGIN;
+const FRUSTUM_H = ROWS * CELL + FRUSTUM_MARGIN;
+const BOARD_ASPECT = FRUSTUM_W / FRUSTUM_H;
 const TILE_TYPES = CONFIG.tiles;
 
 // All known GLB paths — only the ones needed for this level get loaded
@@ -204,13 +218,19 @@ function computeCanvasSize() {
   // booster + shard bars (bottom) always stay on screen instead of the board
   // pushing them off the bottom edge on short phones.
   const reserved = landscapePhone ? 155 : compact ? 300 : 320;
-  const edgePadding = landscapePhone ? 280 : compact ? 24 : 60;
-  const available = Math.min(vw - edgePadding, vh - reserved, 580);
-  return Math.max(220, Math.floor(available));
+  // Portrait phones: no side padding — the board canvas runs edge to edge.
+  const edgePadding = landscapePhone ? 280 : compact ? 0 : 60;
+  // Fit the COLS×ROWS board into the space available while preserving its
+  // aspect, so cells stay square. With more rows than columns the board is
+  // height-limited, so it no longer spans the full width.
+  const maxW = Math.max(160, vw - edgePadding);
+  const maxH = Math.max(160, vh - reserved);
+  const w = Math.min(maxW, maxH * BOARD_ASPECT, 580);
+  return { w: Math.floor(w), h: Math.floor(w / BOARD_ASPECT) };
 }
 
-let W = computeCanvasSize();
-canvas.width = W; canvas.height = W;
+let { w: W, h: H } = computeCanvasSize();
+canvas.width = W; canvas.height = H;
 
 // Performance: on phones (compact viewports) drop MSAA and cap the pixel
 // ratio. Antialias + a 3× device pixel ratio is the single biggest GPU cost on
@@ -223,38 +243,63 @@ const renderer = new THREE.WebGLRenderer({
   alpha: true,
   powerPreference: 'high-performance',
 });
-renderer.setSize(W, W);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, _lowPerf ? 1.5 : 2));
+renderer.setSize(W, H);
+// style.css still pins #gameCanvas to a SQUARE with !important (from when the
+// board was square), which would stretch the taller COLS×ROWS board. Set the
+// display size from JS with `important` so the computed aspect always wins.
+function applyCanvasCssSize() {
+  canvas.style.setProperty('width', `${W}px`, 'important');
+  canvas.style.setProperty('height', `${H}px`, 'important');
+}
+applyCanvasCssSize();
+// Render at the device pixel ratio (capped at 2) so the board stays crisp — at
+// 1.0 a DPR-3 phone upscales the canvas ~3× and the tiles look blurry. This was
+// capped low while the board pushed ~17.6M triangles/frame; after the model
+// decimation (~914k) the fill-rate headroom is there. On phones MSAA stays off
+// (above) — a high pixel ratio already supersamples away the aliasing, for less
+// cost than antialias + a low ratio.
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setClearColor(0x000000, 0);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.4;
 
+// Render pacing: the loop draws every frame while there's activity (an animation
+// called requestRender, or the selection ring / line highlights are live) and
+// falls back to a ~15fps floor when idle — cutting steady-state GPU (and heat →
+// throttling) without ever leaving the board stale. Was a constant 60fps.
+let _renderUntil = 0;
+let _lastRender = 0;
+function requestRender(ms = 600) { _renderUntil = Math.max(_renderUntil, performance.now() + ms); }
+
 const scene = new THREE.Scene();
 
-// Camera — frustum sized to show frame border around tiles
-const frustum = GRID * CELL + 4.0;
-const camera = new THREE.OrthographicCamera(-frustum/2, frustum/2, frustum/2, -frustum/2, 0.1, 100);
+// Camera — frustum leaves a thin margin matching the board's slim border band
+// (the icy back-button-style frame drawn behind the canvas in ice-frame.svg).
+const camera = new THREE.OrthographicCamera(
+  -FRUSTUM_W / 2, FRUSTUM_W / 2, FRUSTUM_H / 2, -FRUSTUM_H / 2, 0.1, 100);
 camera.position.set(0, 0, 20);
 camera.lookAt(0, 0, 0);
 
 function resizeGameCanvas() {
   const next = computeCanvasSize();
-  if (next === W) return;
-  W = next;
+  if (next.w === W && next.h === H) return;
+  W = next.w;
+  H = next.h;
   canvas.width = W;
-  canvas.height = W;
-  renderer.setSize(W, W);
+  canvas.height = H;
+  renderer.setSize(W, H);
+  applyCanvasCssSize();
 }
 
 window.addEventListener('resize', resizeGameCanvas);
 
-// Lighting
-scene.add(new THREE.AmbientLight(0xd0ecff, 1.2));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+// Lighting — one directional key + ambient. (Was 3 directionals; every extra
+// light is evaluated per-fragment on every PBR tile, so the two subtle fills
+// were pure cost. Ambient/key nudged up to keep the same overall brightness.)
+scene.add(new THREE.AmbientLight(0xd6eeff, 1.45));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.7);
 keyLight.position.set(4, 6, 12);
 scene.add(keyLight);
-scene.add(new THREE.DirectionalLight(0x80d0ff, 0.5).translateX(-4));
-scene.add(new THREE.DirectionalLight(0xa0e0ff, 0.3).translateY(-6));
 
 // ═══════════════════════════════════════════════════════════════
 //  BOOSTER CURSOR & ROW/COL HOVER HIGHLIGHT
@@ -265,7 +310,7 @@ rowHighlightMesh.position.z = 0.55;
 scene.add(rowHighlightMesh);
 
 const colHighlightMat = new THREE.MeshBasicMaterial({ color: 0x00dfff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-const colHighlightMesh = new THREE.Mesh(new THREE.PlaneGeometry(CELL * 0.94, GRID * CELL), colHighlightMat);
+const colHighlightMesh = new THREE.Mesh(new THREE.PlaneGeometry(CELL * 0.94, ROWS * CELL), colHighlightMat);
 colHighlightMesh.position.z = 0.55;
 scene.add(colHighlightMesh);
 
@@ -314,7 +359,7 @@ function applyBoosterCursor(type) {
 function gridToWorld(row, col) {
   return new THREE.Vector3(
     (col - (GRID - 1) / 2) * CELL,
-    ((GRID - 1) / 2 - row) * CELL,
+    ((ROWS - 1) / 2 - row) * CELL,
     0
   );
 }
@@ -614,7 +659,7 @@ function createTile(type, row, col, opts = {}) {
 function initBoard() {
   board = [];
   // Fill grid with random tiles avoiding initial matches
-  for (let r = 0; r < GRID; r++) {
+  for (let r = 0; r < ROWS; r++) {
     board[r] = [];
     for (let c = 0; c < GRID; c++) {
       let type;
@@ -652,7 +697,7 @@ function getRandomEmptyCells(count) {
   const available = [];
   // Avoid edges for blockers — keep them interior for better gameplay
   const margin = 1;
-  for (let r = margin; r < GRID - margin; r++)
+  for (let r = margin; r < ROWS - margin; r++)
     for (let c = margin; c < GRID - margin; c++)
       if (board[r][c] && !board[r][c].isWall && !board[r][c].frozen)
         available.push([r, c]);
@@ -686,10 +731,10 @@ function hasAnyValidSwap() {
     board[r1][c1] = a; board[r2][c2] = b;
     return has;
   };
-  for (let r = 0; r < GRID; r++) {
+  for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < GRID; c++) {
       if (c + 1 < GRID && trySwap(r, c, r, c + 1)) return true;
-      if (r + 1 < GRID && trySwap(r, c, r + 1, c)) return true;
+      if (r + 1 < ROWS && trySwap(r, c, r + 1, c)) return true;
     }
   }
   return false;
@@ -699,7 +744,7 @@ const MAX_SHUFFLE_ATTEMPTS = 6;
 
 function getShuffleablePositions() {
   const positions = [];
-  for (let r = 0; r < GRID; r++) {
+  for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < GRID; c++) {
       const t = board[r]?.[c];
       if (t && !t.isWall && !t.frozen && !t.isFaller) positions.push([r, c]);
@@ -753,6 +798,7 @@ function ensureBoardPlayableSync() {
 /** Free auto-shuffle when no valid swap remains — does not consume a booster or a move. */
 async function autoShuffleIfDead() {
   if (gameOver || hasAnyValidSwap()) return false;
+  requestRender(3000);
 
   const positions = getShuffleablePositions();
   if (positions.length === 0) return false;
@@ -784,7 +830,7 @@ function findMatches() {
   const runs = [];
   const canMatch = (r, c) => board[r]?.[c] && !board[r][c].isWall && !board[r][c].frozen && !board[r][c].isFaller;
   // Horizontal sweep — each contiguous same-type run of 3+ is one run
-  for (let r = 0; r < GRID; r++) {
+  for (let r = 0; r < ROWS; r++) {
     let c = 0;
     while (c < GRID) {
       if (!canMatch(r, c)) { c++; continue; }
@@ -802,11 +848,11 @@ function findMatches() {
   // Vertical sweep — same shape
   for (let c = 0; c < GRID; c++) {
     let r = 0;
-    while (r < GRID) {
+    while (r < ROWS) {
       if (!canMatch(r, c)) { r++; continue; }
       const t = board[r][c].type;
       let e = r;
-      while (e + 1 < GRID && canMatch(e+1, c) && board[e+1][c].type === t) e++;
+      while (e + 1 < ROWS && canMatch(e+1, c) && board[e+1][c].type === t) e++;
       const len = e - r + 1;
       if (len >= 3) {
         for (let i = r; i <= e; i++) matched.add(`${i},${c}`);
@@ -832,6 +878,7 @@ const easeB = t => {
 };
 
 function animMove(mesh, target, dur = 250) {
+  requestRender(dur + 80);
   return new Promise(res => {
     const s = mesh.position.clone(), t0 = performance.now();
     (function tick() {
@@ -843,6 +890,7 @@ function animMove(mesh, target, dur = 250) {
 }
 
 function animDestroy(mesh, dur = 350) {
+  requestRender(dur + 80);
   return new Promise(res => {
     const t0 = performance.now(), os = mesh.scale.clone();
     (function tick() {
@@ -856,8 +904,9 @@ function animDestroy(mesh, dur = 350) {
 }
 
 function animSpawn(mesh, fp, dur = 450) {
+  requestRender(dur + 80);
   return new Promise(res => {
-    mesh.position.set(fp.x, fp.y + GRID * CELL, fp.z);
+    mesh.position.set(fp.x, fp.y + ROWS * CELL, fp.z);
     mesh.scale.set(0.01, 0.01, 0.01);
     const sp = mesh.position.clone(), t0 = performance.now();
     (function tick() {
@@ -870,6 +919,7 @@ function animSpawn(mesh, fp, dur = 450) {
 }
 
 function animShake(mesh, dur = 300) {
+  requestRender(dur + 80);
   return new Promise(res => {
     const t0 = performance.now(), ox = mesh.position.x;
     (function tick() {
@@ -880,18 +930,21 @@ function animShake(mesh, dur = 300) {
   });
 }
 
-// Particles
+// Particles. One shared geometry (was a fresh SphereGeometry per particle → GC
+// churn during cascades) and fewer particles on phones.
+const _particleGeo = new THREE.SphereGeometry(0.05, 4, 4);
 function particles(pos, color = 0x4fc3f7) {
-  for (let i = 0; i < 10; i++) {
-    const geo = new THREE.SphereGeometry(0.05, 4, 4);
+  requestRender(1000);
+  const N = _lowPerf ? 5 : 10;
+  for (let i = 0; i < N; i++) {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true });
-    const p = new THREE.Mesh(geo, mat);
+    const p = new THREE.Mesh(_particleGeo, mat);
     p.position.copy(pos); scene.add(p);
     const vel = new THREE.Vector3((Math.random()-.5)*4, (Math.random()-.5)*4, Math.random()*2+1);
     let life = 0;
     (function tick() {
       life += 0.025;
-      if (life >= 1) { scene.remove(p); return; }
+      if (life >= 1) { scene.remove(p); mat.dispose(); return; }
       p.position.add(vel.clone().multiplyScalar(0.012));
       vel.z -= 0.03; mat.opacity = 1 - life;
       requestAnimationFrame(tick);
@@ -1070,7 +1123,7 @@ function animSweepOutY(mesh, dirY, dur = 270) {
   return new Promise(res => {
     const t0 = performance.now();
     const startY = mesh.position.y;
-    const travel = dirY * CELL * (GRID + 2);
+    const travel = dirY * CELL * (ROWS + 2);
     (function tick() {
       const p = Math.min((performance.now() - t0) / dur, 1);
       mesh.position.y = startY + travel * ease(p);
@@ -1088,10 +1141,10 @@ function animSweepOutY(mesh, dirY, dur = 270) {
  */
 async function animColBoosterFx(col) {
   const colX       = gridToWorld(0, col).x;
-  const boardHalfH = ((GRID - 1) / 2) * CELL;
+  const boardHalfH = ((ROWS - 1) / 2) * CELL;
   const edgeY      = boardHalfH + CELL * 1.8;
   const sweepDur   = 420;
-  const centerRow  = (GRID - 1) / 2;
+  const centerRow  = (ROWS - 1) / 2;
 
   const downArrow = createVerticalSplitArrow(-1);
   const upArrow   = createVerticalSplitArrow(1);
@@ -1125,8 +1178,8 @@ async function animColBoosterFx(col) {
   }));
 
   // Staggered tile sweep — tiles nearest centre row launch first
-  // In Three.js: row 0 = top (+Y), row GRID-1 = bottom (-Y)
-  for (let r = 0; r < GRID; r++) {
+  // In Three.js: row 0 = top (+Y), row ROWS-1 = bottom (-Y)
+  for (let r = 0; r < ROWS; r++) {
     const tile = board[r][col];
     if (!tile || tile.isWall) continue;
     if (tile.frozen) { fullyBreakBlocker(tile); continue; }
@@ -1202,6 +1255,7 @@ function _spawnOneExplosionPuff(pos, colors, baseSpeed, duration) {
  * with 2–3 timed micro-bursts for a candy-bomb feel.
  */
 function spawnMiniExplosionCluster(pos, options = {}) {
+  requestRender((options.duration ?? 600) + 100);
   const count = options.count ?? 10;
   const colors = options.colors ?? [0xff66aa, 0xff4488, 0xffaa66, 0xffccff, 0xffffff];
   const baseSpeed = options.baseSpeed ?? CELL * 0.45;
@@ -1592,8 +1646,8 @@ async function removeMatches(matched) {
 async function dropTiles() {
   const ps = [];
   for (let c = 0; c < GRID; c++) {
-    let wr = GRID - 1;
-    for (let r = GRID - 1; r >= 0; r--) {
+    let wr = ROWS - 1;
+    for (let r = ROWS - 1; r >= 0; r--) {
       const tile = board[r][c];
       if (!tile) continue;
       if (tile.isWall) { wr = r - 1; continue; } // Walls stay put, skip over
@@ -1695,11 +1749,11 @@ async function dropFallers() {
   const ps = [];
   // Process from bottom to top so fallers don't collide
   for (let c = 0; c < GRID; c++) {
-    for (let r = GRID - 1; r >= 0; r--) {
+    for (let r = ROWS - 1; r >= 0; r--) {
       const tile = board[r][c];
       if (!tile || !tile.isFaller) continue;
 
-      if (r === GRID - 1) {
+      if (r === ROWS - 1) {
         // Hit bottom — penalty!
         particles(tile.mesh.position.clone(), 0xff4444);
         await animDestroy(tile.mesh);
@@ -1782,7 +1836,7 @@ function meetsScoreTarget() {
 
 function countRemainingBreakableBlockers() {
   let n = 0;
-  for (let r = 0; r < GRID; r++) {
+  for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < GRID; c++) {
       const t = board[r]?.[c];
       if (!t || t.isWall || t.isFaller) continue;
@@ -1805,7 +1859,7 @@ function meetsPrimaryObjective() {
     case 'breakAll':
       return countRemainingBreakableBlockers() === 0;
     case 'clearPercent': {
-      const total = GRID * GRID;
+      const total = COLS * ROWS;
       return totalTilesCleared >= Math.ceil(total * obj.percent / 100);
     }
     case 'combo': {
@@ -1890,12 +1944,12 @@ function getGoalHudTargetScreenPoint() {
   const gc = document.getElementById('goalCanvas');
   if (!gc) return { x: window.innerWidth * 0.5, y: 48 };
   const rect = gc.getBoundingClientRect();
-  const box = getGoalPanelImageRect(gc);
+  const box = getPanelRect(gc);
   const sx = rect.width / gc.width;
   const sy = rect.height / gc.height;
   return {
     x: rect.left + (box.x + box.w * 0.68) * sx,
-    y: rect.top + goalPanelValueY(box) * sy,
+    y: rect.top + panelValueY(box) * sy,
   };
 }
 
@@ -2068,7 +2122,7 @@ function getObjectiveProgressValues() {
       current = countRemainingBreakableBlockers();
       return { chip, current, target: null, invert: true };
     case 'clearPercent': {
-      const need = Math.ceil(GRID * GRID * obj.percent / 100);
+      const need = Math.ceil(COLS * ROWS * obj.percent / 100);
       current = totalTilesCleared;
       return { chip, current, target: need, invert: false };
     }
@@ -2614,6 +2668,7 @@ window.addEventListener('pengu:inventory', () => {
 });
 
 async function handleSwap(r1, c1, r2, c2) {
+  requestRender(1500);
   if (animating || gameOver) return; animating = true;
   playSfx('tileSwap');
   await swapTiles(r1, c1, r2, c2);
@@ -2682,6 +2737,7 @@ function awardBoosterScore(tilesBefore, icesBefore, ptsPerTile, ptsPerIce) {
 }
 
 async function useBoosterRow(row) {
+  requestRender(2500);
   if (animating) return;
   animating = true;
   playSfx('boosterRowCol');
@@ -2696,6 +2752,7 @@ async function useBoosterRow(row) {
 }
 
 async function useBoosterCol(col) {
+  requestRender(2500);
   if (animating) return;
   animating = true;
   playSfx('boosterRowCol');
@@ -2710,6 +2767,7 @@ async function useBoosterCol(col) {
 }
 
 async function useBoosterHammer(row, col) {
+  requestRender(2500);
   if (animating) return;
   const tile = board[row][col];
   if (!tile || tile.isWall) return;
@@ -2742,6 +2800,7 @@ async function useBoosterHammer(row, col) {
 }
 
 async function useBoosterColorBomb(row, col) {
+  requestRender(3000);
   if (animating) return;
   const tile = board[row][col];
   if (!tile || tile.isWall || tile.frozen) return;
@@ -2751,7 +2810,7 @@ async function useBoosterColorBomb(row, col) {
 
   const targets = [];
   const tilesBefore = totalTilesCleared;
-  for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) {
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < GRID; c++) {
     const t = board[r][c];
     if (!t || t.isWall || t.frozen || t.type !== targetType) continue;
     targets.push({ r, c, mesh: t.mesh });
@@ -2969,6 +3028,7 @@ async function playShuffleBoosterOverlay() {
 }
 
 async function useBoosterShuffle() {
+  requestRender(3000);
   if (animating) return;
   animating = true;
 
@@ -3173,13 +3233,13 @@ function getClicked(event) {
   mouse.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
   const meshes = [];
-  for (let r = 0; r < GRID; r++)
+  for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < GRID; c++)
       if (board[r]?.[c]) board[r][c].mesh.traverse(ch => { if (ch.isMesh) meshes.push(ch); });
   const hits = raycaster.intersectObjects(meshes, false);
   if (!hits.length) return null;
   const hitObj = hits[0].object;
-  for (let r = 0; r < GRID; r++)
+  for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < GRID; c++) {
       if (!board[r][c]) continue;
       let found = false;
@@ -3190,6 +3250,7 @@ function getClicked(event) {
 }
 
 async function applyTileTap(cl) {
+  requestRender(600);
   if (animating || gameOver || moves <= 0) return;
   if (!cl) return;
 
@@ -3265,6 +3326,7 @@ function _swipeThresholdPx() {
   return Math.max(12, (canvas.getBoundingClientRect().width / GRID) * 0.33);
 }
 canvas.addEventListener('pointerdown', e => {
+  requestRender(500);
   if (animating || gameOver || moves <= 0) return;
   _downX = e.clientX; _downY = e.clientY;
   _downTile = getClicked(e);
@@ -3280,7 +3342,7 @@ canvas.addEventListener('pointermove', e => {
   let nr = _downTile.row, nc = _downTile.col;
   if (Math.abs(dx) >= Math.abs(dy)) nc += dx > 0 ? 1 : -1;
   else nr += dy > 0 ? 1 : -1;
-  if (nr < 0 || nc < 0 || nr >= GRID || nc >= GRID) return;
+  if (nr < 0 || nc < 0 || nr >= ROWS || nc >= GRID) return;
   const tileAt = (r, c) => board[r]?.[c];
   const blocked = (r, c) => { const t = tileAt(r, c); return !t || t.isWall || t.frozen || t.isFaller; };
   if (blocked(_downTile.row, _downTile.col) || blocked(nr, nc)) {
@@ -3293,6 +3355,7 @@ canvas.addEventListener('pointermove', e => {
   handleSwap(_downTile.row, _downTile.col, nr, nc);
 });
 function _endPointer(e) {
+  requestRender(500);
   try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
   if (_swiped) { _swiped = false; _downTile = null; return; }
   const cl = getClicked(e) || _downTile; // no drag → treat as a tap
@@ -3312,14 +3375,14 @@ canvas.addEventListener('mousemove', e => {
   const rect = canvas.getBoundingClientRect();
   const mx = ((e.clientX - rect.left) / rect.width)  * 2 - 1;
   const my = -((e.clientY - rect.top)  / rect.height) * 2 + 1;
-  const worldX =  mx * (frustum / 2);
-  const worldY =  my * (frustum / 2);
-  const hovRow = Math.round((GRID - 1) / 2 - worldY / CELL);
+  const worldX =  mx * (FRUSTUM_W / 2);
+  const worldY =  my * (FRUSTUM_H / 2);
+  const hovRow = Math.round((ROWS - 1) / 2 - worldY / CELL);
   const hovCol = Math.round(worldX / CELL + (GRID - 1) / 2);
 
   if (activeBooster === 'row') {
     _highlightColActive = false; colHighlightMat.opacity = 0;
-    if (hovRow >= 0 && hovRow < GRID) {
+    if (hovRow >= 0 && hovRow < ROWS) {
       _highlightRowActive = true;
       rowHighlightMesh.position.y = gridToWorld(hovRow, 0).y;
     } else { _highlightRowActive = false; rowHighlightMat.opacity = 0; }
@@ -3356,10 +3419,16 @@ function showMsg(html, dur = 1500) {
 //  RENDER LOOP
 // ═══════════════════════════════════════════════════════════════
 let clk = 0;
+let _fpsN = 0, _fpsT0 = performance.now(), _fpsRender = 0;
 function animate() {
   requestAnimationFrame(animate);
+  const _now = performance.now();
+  // Idle floor: when nothing is animating, render at ~15fps instead of 60.
+  const _active = _now < _renderUntil || selRing.visible || _highlightRowActive || _highlightColActive;
+  if (!_active && (_now - _lastRender) < 66) return;
+  _lastRender = _now;
   clk += 0.01;
-  for (let r = 0; r < GRID; r++)
+  for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < GRID; c++) {
       const tile = board[r]?.[c];
       if (!tile?.mesh) continue;
@@ -3373,7 +3442,17 @@ function animate() {
   if (_highlightColActive) colHighlightMat.opacity = 0.16 + Math.sin(clk * 5) * 0.09;
   const gc = document.getElementById('goalCanvas');
   if (gc?._ready && performance.now() < (gc._goalCountPulseUntil || 0)) drawHUDPanel(gc);
+  const _r0 = window.__PENGU_FPS ? performance.now() : 0;
   renderer.render(scene, camera);
+  if (window.__PENGU_FPS) {
+    _fpsRender += performance.now() - _r0; _fpsN++;
+    const dt = performance.now() - _fpsT0;
+    if (dt >= 1000) {
+      const ri = renderer.info.render;
+      console.log(`[fps] ${Math.round(_fpsN * 1000 / dt)} | render ${(_fpsRender / _fpsN).toFixed(1)}ms/f | draws ${ri.calls} tris ${ri.triangles}`);
+      _fpsN = 0; _fpsRender = 0; _fpsT0 = performance.now();
+    }
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -3400,7 +3479,7 @@ window.addEventListener('keydown', (e) => {
   const fix = TYPE_FIX[action.type];
   fix[action.axis] += Math.PI / 4;
   console.log(`${action.type} rotation → rx:${(fix.rx*180/Math.PI).toFixed(0)}° ry:${(fix.ry*180/Math.PI).toFixed(0)}° rz:${(fix.rz*180/Math.PI).toFixed(0)}°`);
-  for (let r = 0; r < GRID; r++)
+  for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < GRID; c++) {
       if (board[r][c]?.type === action.type) {
         scene.remove(board[r][c].mesh);
@@ -3470,71 +3549,52 @@ async function bakeHudPanelGlb(glbPath) {
   return offCanvas;
 }
 
-async function loadHUDPanel(canvasId, glbPath) {
-  try {
-    const offCanvas = await bakeHudPanelGlb(glbPath);
-    const panelImg = new Image();
-    panelImg.src = offCanvas.toDataURL();
+// All three HUD panels (score / goal / moves) share ONE design — the objective
+// panel PNG. Score + moves used to bake their own 3D GLB panels, which gave
+// three inconsistent looks; the GLB art also had its titles baked in, so their
+// labels are now HTML `.hud-panel__label` spans like the goal panel already had.
+const HUD_CANVAS_W = 660;
+// 11:6 — matches the .hud-panel CSS box, so the art is never squashed by
+// non-uniform canvas scaling (the old 640×280 buffer was stretched into an
+// 11:6 box on phones).
+const HUD_CANVAS_H = 360;
 
-    const cvs = document.getElementById(canvasId);
-    if (!cvs) return;
-    cvs.width = 640;
-    cvs.height = 280;
-    cvs._panelImg = panelImg;
-    cvs._ready = false;
-
-    panelImg.onload = () => {
-      cvs._ready = true;
-      drawHUDPanel(cvs);
-    };
-
-    console.log(`✓ HUD ${canvasId} rendered as 2D`);
-  } catch (e) { console.warn(`HUD ${canvasId} failed:`, e); }
-}
-
-async function loadGoalHUDPanel() {
+async function loadHUDPanel(canvasId) {
   try {
     const panelImg = new Image();
     panelImg.src = GOAL_PANEL_PNG;
     await panelImg.decode();
 
-    const cvs = document.getElementById('goalCanvas');
+    const cvs = document.getElementById(canvasId);
     if (!cvs) return;
-    cvs.width = 640;
-    cvs.height = 280;
+    cvs.width = HUD_CANVAS_W;
+    cvs.height = HUD_CANVAS_H;
     cvs._panelImg = panelImg;
     cvs._ready = true;
     drawHUDPanel(cvs);
-    console.log('✓ HUD goalCanvas loaded from PNG');
-  } catch (e) { console.warn('HUD goalCanvas failed:', e); }
+    console.log(`✓ HUD ${canvasId} ready`);
+  } catch (e) { console.warn(`HUD ${canvasId} failed:`, e); }
 }
 
-function glbPanelValueY(cvs) {
-  return cvs.height * 0.54;
+async function loadGoalHUDPanel() {
+  return loadHUDPanel('goalCanvas');
 }
 
-function goalPanelValueY(box) {
-  return box.y + box.h * 0.54;
+// Panel art: 94% of the canvas width, bottom-aligned, aspect preserved — so it
+// ALWAYS renders fully. (The old rect derived a top margin from
+// getBoundingClientRect: on a phone that scale factor got large enough to push
+// the art's bottom clean off the canvas, clipping the panel.) The band left at
+// the top is where the HTML `.hud-panel__label` sits.
+function getPanelRect(cvs) {
+  const img = cvs._panelImg;
+  const w = cvs.width * 0.94;
+  const h = img?.width ? w * (img.height / img.width) : cvs.height * 0.78;
+  return { x: (cvs.width - w) / 2, y: cvs.height - h, w, h };
 }
 
-function getGoalPanelImageRect(cvs) {
-  const rect = cvs.getBoundingClientRect();
-  const scale = rect.width > 0 ? cvs.width / rect.width : 1;
-  const topMargin = 20 * scale;
-  const w = cvs.width * 0.8;
-  const h = cvs.height * 0.8;
-  const x = (cvs.width - w) / 2;
-  const y = topMargin;
-  return { x, y, w, h };
-}
-
-function goalIconDrawSize(cvs, iconSize) {
-  const rect = cvs.getBoundingClientRect();
-  if (!rect.width || !rect.height) return { w: iconSize, h: iconSize };
-  const sx = rect.width / cvs.width;
-  const sy = rect.height / cvs.height;
-  // Compensate for non-uniform canvas CSS scaling so the icon appears square on screen.
-  return { w: iconSize * (sy / sx), h: iconSize };
+// Vertical centre of the panel's inner window.
+function panelValueY(box) {
+  return box.y + box.h * 0.47;
 }
 
 function drawHUDPanel(cvs) {
@@ -3544,13 +3604,10 @@ function drawHUDPanel(cvs) {
 
   const isScore = cvs.id === 'scoreCanvas';
   const isGoal = cvs.id === 'goalCanvas';
-  const goalImg = isGoal ? getGoalPanelImageRect(cvs) : null;
 
-  if (goalImg) {
-    ctx.drawImage(cvs._panelImg, goalImg.x, goalImg.y, goalImg.w, goalImg.h);
-  } else {
-    ctx.drawImage(cvs._panelImg, 0, 0, cvs.width, cvs.height);
-  }
+  const box = getPanelRect(cvs);
+  ctx.drawImage(cvs._panelImg, box.x, box.y, box.w, box.h);
+
   const valueEl = isScore
     ? document.getElementById('scoreVal')
     : isGoal
@@ -3559,59 +3616,46 @@ function drawHUDPanel(cvs) {
   const targetEl = isScore ? document.getElementById('targetScoreVal') : null;
   const current = valueEl?.textContent || '0';
   const target = targetEl?.textContent || '';
+  const text = isScore && target ? `${current} / ${target}` : current;
+
+  const icon = isGoal ? cvs._goalIcon : null;
+  const hasIcon = !!(icon?.complete && icon.naturalWidth);
+  const pulsing = isGoal && performance.now() < (cvs._goalCountPulseUntil || 0);
 
   ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(0,30,60,0.6)';
-  ctx.shadowBlur = 8;
+  ctx.shadowColor = pulsing ? 'rgba(255,160,80,0.85)' : 'rgba(0,30,60,0.6)';
+  ctx.shadowBlur = pulsing ? 14 : 8;
   ctx.shadowOffsetY = 3;
   ctx.textBaseline = 'middle';
 
-  if (isScore && target) {
-    const line = `${current} / ${target}`;
-    const digits = line.replace(/[^0-9]/g, '').length;
-    const fontSize = digits > 9 ? 42 : digits > 7 ? 48 : 54;
-    ctx.font = `bold ${fontSize}px Fredoka, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText(line, cvs.width / 2, glbPanelValueY(cvs));
-  } else if (isGoal) {
-    const text = current;
-    const icon = cvs._goalIcon;
-    const box = goalImg;
-    const cy = goalPanelValueY(box);
-    const iconSize = Math.round(box.h * 0.30);
-    const iconDraw = icon?.complete ? goalIconDrawSize(cvs, iconSize) : { w: iconSize, h: iconSize };
-    const pulsing = performance.now() < (cvs._goalCountPulseUntil || 0);
-    let fontSize = pulsing ? 52 : 48;
-    ctx.font = `bold ${fontSize}px Fredoka, sans-serif`;
-    let textW = ctx.measureText(text).width;
-    const gap = 10;
-    let totalW = textW + (icon?.complete ? iconDraw.w + gap : 0);
-    while (totalW > box.w * 0.82 && fontSize > 30) {
-      fontSize -= 2;
-      ctx.font = `bold ${fontSize}px Fredoka, sans-serif`;
-      textW = ctx.measureText(text).width;
-      totalW = textW + (icon?.complete ? iconDraw.w + gap : 0);
-    }
-    const cx = box.x + box.w / 2;
-    if (pulsing) {
-      ctx.shadowBlur = 14;
-      ctx.shadowColor = 'rgba(255, 160, 80, 0.85)';
-    }
-    if (icon?.complete) {
-      const startX = cx - totalW / 2;
-      ctx.drawImage(icon, startX, cy - iconDraw.h / 2, iconDraw.w, iconDraw.h);
-      ctx.textAlign = 'left';
-      ctx.fillText(text, startX + iconDraw.w + gap, cy);
-    } else {
-      ctx.textAlign = 'center';
-      ctx.fillText(text, cx, cy);
-    }
-  } else {
-    ctx.font = 'bold 62px Fredoka, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(current, cvs.width / 2, glbPanelValueY(cvs));
+  // Fill the panel's inner window: start large and only shrink when the value is
+  // genuinely too wide (long scores like "12,340 / 20,000"), so short values
+  // such as the moves count stay big.
+  const iconSize = Math.round(box.h * 0.34);
+  const gap = iconSize * 0.22;
+  const maxW = box.w * 0.72;
+  let size = Math.round(box.h * (pulsing ? 0.36 : 0.34));
+  const totalW = () => ctx.measureText(text).width + (hasIcon ? iconSize + gap : 0);
+  ctx.font = `bold ${size}px Fredoka, sans-serif`;
+  while (totalW() > maxW && size > 26) {
+    size -= 2;
+    ctx.font = `bold ${size}px Fredoka, sans-serif`;
   }
+
+  const cy = panelValueY(box);
+  const cx = box.x + box.w / 2;
+  if (hasIcon) {
+    const startX = cx - totalW() / 2;
+    ctx.drawImage(icon, startX, cy - iconSize / 2, iconSize, iconSize);
+    ctx.textAlign = 'left';
+    ctx.fillText(text, startX + iconSize + gap, cy);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillText(text, cx, cy);
+  }
+
   ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
 }
 
 // ── Game-level loading overlay helpers ──────────────────────────
@@ -3666,10 +3710,13 @@ async function init() {
 
   await preloadAssets(() => _bumpLoad('Loading tiles…'));
   await ensureHammerSwingModel();   _bumpLoad('Loading tools…');
-  await loadGridFrame();            _bumpLoad('Building board…');
-  await loadHUDPanel('scoreCanvas', '/assets/hud/score-panel.glb'); _bumpLoad('Preparing HUD…');
+  // Grid frame removed — the board sits on a lightweight CSS panel instead of a
+  // 3D ice-frame model (lighter to load/render, and the rounded frame edges
+  // looked poor cropped edge-to-edge). See .game-wrapper in mobile.css.
+  _bumpLoad('Building board…');
+  await loadHUDPanel('scoreCanvas'); _bumpLoad('Preparing HUD…');
   if (hasGoal) { await loadGoalHUDPanel(); _bumpLoad('Setting goal…'); }
-  await loadHUDPanel('movesCanvas', '/assets/hud/moves-panel.glb'); _bumpLoad('Almost ready…');
+  await loadHUDPanel('movesCanvas'); _bumpLoad('Almost ready…');
   await preCacheBoosterCursors();   _bumpLoad('Ready!');
 
   const targetEl = document.getElementById('targetScoreVal');

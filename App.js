@@ -30,7 +30,8 @@ const GAME_URL =
 const SOURCE = { uri: GAME_URL };
 
 // On-screen debug overlay + console piping to the Metro logs. Off by default;
-// flip on to debug the WebView contents on a device.
+// flip on to debug the WebView contents on a device (also enables the in-game
+// [fps] / render-time / draw-call readout via window.__PENGU_FPS).
 const SHOW_DEBUG = false;
 
 // The h264 loading video plays fine on real devices, but a software-GPU
@@ -69,7 +70,7 @@ true;
 
 // Always set the skip-video flag before the game scripts run; add the console
 // pipe only when debugging.
-const INJECTED_BEFORE = `window.__PENGU_SKIP_VIDEO=${SKIP_LOADING_VIDEO};` + (SHOW_DEBUG ? DEBUG_JS : 'true;');
+const INJECTED_BEFORE = `window.__PENGU_SKIP_VIDEO=${SKIP_LOADING_VIDEO};window.__PENGU_FPS=${SHOW_DEBUG};` + (SHOW_DEBUG ? DEBUG_JS : 'true;');
 
 function AppInner() {
   const webRef = useRef(null);

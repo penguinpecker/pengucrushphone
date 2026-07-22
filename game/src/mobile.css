@@ -39,8 +39,9 @@ html, body {
 body[data-screen="game"] .booster-bar {
   bottom: calc(10px + env(safe-area-inset-bottom)) !important;
 }
+/* Collectible/shard row removed from the game screen per design. */
 body[data-screen="game"] .shard-hud {
-  bottom: calc(74px + env(safe-area-inset-bottom)) !important;
+  display: none !important;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -171,6 +172,47 @@ body[data-screen="map"] .audio-ctrl { top: 56px; right: 12px; }
   max-height: 44vh;
 }
 
+/* ── HUD row: keep Score / Goal / Moves on ONE line ────────────────────
+ * The base .hud wraps, and each panel had a fixed width, so the third panel
+ * dropped to a second row once a level had a goal. Never wrap; let the panels
+ * share the row and shrink together (aspect-ratio keeps their height right). */
+.hud {
+  flex-wrap: nowrap;
+}
+.hud-panel {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  max-width: clamp(100px, 30vw, 140px);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+ *  LEVEL POPUP — objectives block
+ *  It's absolutely positioned and vertically centred inside the popup art, so
+ *  on a level WITH a goal the extra chip row grew the column past the popup's
+ *  white area. Smaller type + tighter gaps keep score/moves and the goal chip
+ *  inside the frame.
+ * ═══════════════════════════════════════════════════════════════ */
+.pop-obj-score,
+.pop-obj-moves {
+  font-size: clamp(10px, 2.4cqw, 15px);
+}
+.pop-objectives {
+  gap: clamp(3px, 1.1cqw, 6px);
+}
+.pop-goal-chip {
+  gap: clamp(4px, 1.2cqw, 7px);
+  padding: clamp(3px, 0.9cqw, 6px) clamp(7px, 2cqw, 12px);
+  border-width: 1.5px;
+}
+.pop-goal-chip__icon {
+  width: clamp(17px, 4cqw, 23px);
+  height: clamp(17px, 4cqw, 23px);
+}
+.pop-goal-chip__progress {
+  font-size: clamp(11px, 2.5cqw, 14px);
+}
+
 /* ═══════════════════════════════════════════════════════════════
  *  LEADERBOARD (ICE BOARD) — more compact rows so the content isn't
  *  cramped/oversized inside the frame on a phone.
@@ -191,21 +233,91 @@ body[data-screen="map"] .audio-ctrl { top: 56px; right: 12px; }
 body[data-screen="game"] #app {
   justify-content: safe center;
   box-sizing: border-box;
-  padding-top: max(6px, env(safe-area-inset-top));
+  /* Clear the fixed top-centre logo (which is out of flow) and push the HUD +
+   * board down below it, so the gameplay area sits lower on the screen. */
+  padding-top: calc(max(8px, env(safe-area-inset-top)) + clamp(42px, 13.5vw, 66px) + 12px);
+  /* Edge-to-edge board: no horizontal inset around the canvas. */
+  padding-left: 0;
+  padding-right: 0;
   /* Reserve the bottom zone occupied by the fixed shard + booster bars so the
    * centred board + HUD always sit fully above them (extra whitespace on tall
    * screens is fine; nothing gets clipped on short ones). */
   padding-bottom: calc(122px + env(safe-area-inset-bottom));
 }
 
-/* Shrink the board to match game.js's reserved space (300px) so there is a
- * gap between the board and the bottom button bars instead of an overlap. */
+/* Move the PenguCrush logo to a compact top-center header (aligned with the back
+ * button, small gap from the top) instead of a big in-flow banner that pushed
+ * the board down. Fixed + out of flow, so the HUD + board sit below it. */
+body[data-screen="game"] .logo {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  height: clamp(42px, 13.5vw, 66px);
+  width: auto;
+  margin: 0;
+  z-index: 20;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 8px rgba(0, 40, 80, 0.45));
+}
+
+/* Board canvas runs full-width (Candy-Crush style). Height still reserves 300px
+ * for the HUD (top) + booster/shard bars (bottom). */
 #gameCanvas {
-  width: min(calc(100vw - 24px), calc(100dvh - 300px), 560px) !important;
-  height: min(calc(100vw - 24px), calc(100dvh - 300px), 560px) !important;
-  max-height: calc(100dvh - 300px) !important;
+  /* Display size is set from JS (computeCanvasSize → renderer.setSize) so it
+   * matches the board's COLS×ROWS aspect. The board is no longer square, so
+   * forcing a square size here (as before) would stretch it. */
+  max-width: 100vw;
+  max-height: calc(100dvh - 300px);
   /* Let the board own touch gestures so drag-to-swap isn't hijacked as
    * page scroll/zoom by the WebView (otherwise swipes fire pointercancel). */
   touch-action: none;
 }
-.game-wrapper { touch-action: none; }
+
+/* CSS board panel — replaces the removed 3D grid-frame.glb. A frosted-blue
+ * rounded panel sits behind the transparent canvas; the camera keeps a small
+ * margin (game.js frustum) so this panel shows as a border around the tiles and
+ * through the gaps between them. Cheap (no backdrop-filter) and no 3D model. */
+.game-wrapper {
+  touch-action: none;
+  border-radius: clamp(16px, 6vw, 26px);
+  /* Board = the 3D "ice pool" (ice-frame.svg) framed by a border band in the
+   * back button's icy material, finished with the same 2px white edge the back
+   * button uses — so the board reads as the same UI family. */
+  background: url('/assets/board/ice-frame.svg') center / 100% 100% no-repeat;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.55),
+    0 12px 28px rgba(2, 18, 42, 0.42);
+  overflow: hidden;
+}
+
+/* ── HUD panels: one shared design for Score / Goal / Moves ─────────────
+ * All three now draw the same ice panel art (game.js loadHUDPanel), with the
+ * title as an HTML label in the band above it — the old score/moves panels
+ * were separate 3D models with their titles baked into the art, which is why
+ * the three looked different. Both selectors are listed so this beats the
+ * goal-only rule in style.css (same specificity, and mobile.css loads last). */
+.hud-panel .hud-panel__label,
+.hud-panel--goal .hud-panel__label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 22%;                 /* the band getPanelRect() leaves above the art */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 800;
+  font-size: clamp(12px, 3.6vw, 18px);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  -webkit-text-stroke: 2px #0a1e38;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 3px rgba(0, 30, 60, 0.45);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
